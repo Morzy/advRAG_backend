@@ -1,6 +1,15 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, OneToMany } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  ManyToOne,
+  OneToMany,
+  CreateDateColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 import { User } from './user.entity';
 import { Message } from './message.entity';
+import { Segment } from './segment.entity';
 
 @Entity()
 export class Conversation {
@@ -10,18 +19,24 @@ export class Conversation {
   @Column()
   title: string;
 
-  @ManyToOne(() => User, user => user.conversations)
+  @ManyToOne(() => User, (user) => user.conversations)
   user: User;
 
   @Column({ nullable: true })
-  parentId: number;
+  rootSegmentId: number | null;
 
-  @ManyToOne(() => Conversation, conversation => conversation.childConversations, { nullable: true })
-  parent: Conversation;
+  @Column({ nullable: true })
+  activeSegmentId: number | null;
 
-  @OneToMany(() => Conversation, conversation => conversation.parent)
-  childConversations: Conversation[];
+  @OneToMany(() => Segment, (segment) => segment.conversation)
+  segments: Segment[];
 
-  @OneToMany(() => Message, message => message.conversation)
+  @OneToMany(() => Message, (message) => message.conversation)
   messages: Message[];
+
+  @CreateDateColumn()
+  createdAt: Date;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
 }

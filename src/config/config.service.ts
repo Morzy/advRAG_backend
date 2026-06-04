@@ -28,4 +28,13 @@ export class ConfigService {
       expiresIn: this.nestConfigService.get<string>('jwt.expiresIn', '1h'),
     };
   }
+
+  get llm() {
+    return {
+      provider: this.nestConfigService.get<string>('llm.provider', 'alibaba_tongyi'),
+      model: this.nestConfigService.get<string>('llm.model', 'qwen-plus'),
+      apiKey: this.nestConfigService.get<string>('llm.apiKey', ''),
+      apiUrl: this.nestConfigService.get<string>('llm.apiUrl', ''),
+    };
+  }
 }

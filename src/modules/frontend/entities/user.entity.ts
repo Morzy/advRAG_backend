@@ -16,9 +16,15 @@ export class User {
   @Column({ unique: true })
   email: string;
 
-  @OneToMany(() => Conversation, conversation => conversation.user)
+  @Column({ nullable: true })
+  displayName: string | null;
+
+  @Column({ nullable: true })
+  avatarUrl: string | null;
+
+  @OneToMany(() => Conversation, (conversation) => conversation.user)
   conversations: Conversation[];
 
-  @OneToMany(() => Memory, memory => memory.user)
+  @OneToMany(() => Memory, (memory) => memory.user)
   memories: Memory[];
 }

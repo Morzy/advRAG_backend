@@ -1,9 +1,13 @@
 import { Controller, Post, Body, Get, Param, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { MemoryService } from '../services/memory.service';
 import { AuthGuard } from '../../../guards/auth.guard';
 import { ClsService } from 'nestjs-cls';
 import { Memory } from '../entities/memory.entity';
 
+@ApiTags('Memory')
+@ApiBearerAuth('JWT')
+@UseGuards(AuthGuard)
 @Controller('memories')
 export class MemoryController {
   constructor(
@@ -11,43 +15,34 @@ export class MemoryController {
     private readonly clsService: ClsService,
   ) {}
 
-  /**
-   * 用户用户去修改自己的喜好
-   * @param content 
-   * @returns 
-   */
-  @UseGuards(AuthGuard)
-  @Post('background')
-  async addBackgroundMemory(
-    @Body('content') content: string,
-  ): Promise<Memory> {
+  @Post('preference')
+  async addPreference(@Body('content') content: string): Promise<Memory> {
     const userId = this.clsService.get('userId');
-    return this.memoryService.addBackgroundMemory(userId, content);
+    return this.memoryService.addPreference(userId, content);
   }
 
-  @UseGuards(AuthGuard)
-  @Get('background')
-  async getBackgroundMemories(): Promise<Memory[]> {
+  @Get('preference')
+  async getPreferences(): Promise<Memory[]> {
     const userId = this.clsService.get('userId');
-    return this.memoryService.getBackgroundMemories(userId);
+    return this.memoryService.getPreferences(userId);
   }
 
-  @UseGuards(AuthGuard)
   @Post('long-term')
-  async addLongTermMemory(
-    @Body('content') content: string,
-  ): Promise<Memory> {
+  async addLongTermMemory(@Body('content') content: string): Promise<Memory> {
     const userId = this.clsService.get('userId');
     return this.memoryService.addLongTermMemory(userId, content);
   }
 
-  @UseGuards(AuthGuard)
   @Get('long-term')
-  async getLongTermMemory(
-    @Param('limit') limit: number = 10,
-  ): Promise<Memory[]> {
+  async getLongTermMemory(): Promise<Memory[]> {
     const userId = this.clsService.get('userId');
-    return this.memoryService.getLongTermMemory(userId, limit);
+    return this.memoryService.getLongTermMemory(userId);
   }
 
+  @Get('conversation/:conversationId')
+  async getConversationSummaries(
+    @Param('conversationId') conversationId: number,
+  ): Promise<Memory[]> {
+    return this.memoryService.getConversationSummaries(conversationId);
+  }
 }

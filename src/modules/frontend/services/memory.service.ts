@@ -1,41 +1,78 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Memory } from '../entities/memory.entity';
-import { ChatMessageHistory } from 'langchain/memory';
-import { InMemoryChatMessageHistory } from 'langchain/stores/message/in_memory';
+import { Memory, MemoryType } from '../entities/memory.entity';
+import { Message } from '../entities/message.entity';
+import { InMemoryChatMessageHistory } from '@langchain/core/chat_history';
+import { HumanMessage, AIMessage, SystemMessage } from '@langchain/core/messages';
+
+const COMPRESSION_WINDOW = 5;
 
 @Injectable()
 export class MemoryService {
-  private shortTermMemories: Map<number, ChatMessageHistory> = new Map();
+  private shortTermMemories: Map<number, InMemoryChatMessageHistory> = new Map();
 
   constructor(
     @InjectRepository(Memory) private memoryRepository: Repository<Memory>,
+    @InjectRepository(Message) private messageRepository: Repository<Message>,
   ) {}
 
-  async addBackgroundMemory(userId: number, content: string): Promise<Memory> {
+  // ── User Preferences ────────────────────────────────────────────────────────
+
+  async addPreference(userId: number, content: string): Promise<Memory> {
     const memory = this.memoryRepository.create({
+      type: MemoryType.PREFERENCE,
       content,
-      isBackground: true,
       user: { id: userId },
+      conversationId: null,
+      compressedUpToMessageId: null,
     });
     return this.memoryRepository.save(memory);
   }
 
-  async getBackgroundMemories(userId: number): Promise<Memory[]> {
+  async getPreferences(userId: number): Promise<Memory[]> {
     return this.memoryRepository.find({
-      where: { user: { id: userId }, isBackground: true },
+      where: { user: { id: userId }, type: MemoryType.PREFERENCE },
       order: { createdAt: 'DESC' },
     });
   }
 
+  // ── Long-Term Memory ────────────────────────────────────────────────────────
+
+  async addLongTermMemory(userId: number, content: string): Promise<Memory> {
+    const memory = this.memoryRepository.create({
+      type: MemoryType.LONG_TERM,
+      content,
+      user: { id: userId },
+      conversationId: null,
+      compressedUpToMessageId: null,
+    });
+    return this.memoryRepository.save(memory);
+  }
+
+  async getLongTermMemory(userId: number, limit = 10): Promise<Memory[]> {
+    return this.memoryRepository.find({
+      where: { user: { id: userId }, type: MemoryType.LONG_TERM },
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  // ── Short-Term (In-Memory) ───────────────────────────────────────────────────
+
   async addShortTermMemory(conversationId: number, role: string, content: string): Promise<void> {
     let history = this.shortTermMemories.get(conversationId);
     if (!history) {
-      history = new ChatMessageHistory(new InMemoryChatMessageHistory());
+      history = new InMemoryChatMessageHistory();
       this.shortTermMemories.set(conversationId, history);
     }
-    await history.addMessage({ role, content });
+    if (role === 'human') {
+      await history.addMessage(new HumanMessage(content));
+    } else if (role === 'system') {
+      await history.addMessage(new SystemMessage(content));
+    } else {
+      await history.addMessage(new AIMessage(content));
+    }
   }
 
   async getShortTermMemory(conversationId: number): Promise<{ role: string; content: string }[]> {
@@ -44,9 +81,9 @@ export class MemoryService {
       return [];
     }
     const messages = await history.getMessages();
-    return messages.map(msg => ({
+    return messages.map((msg) => ({
       role: msg._getType(),
-      content: msg.content.toString(),
+      content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
     }));
   }
 
@@ -54,38 +91,107 @@ export class MemoryService {
     this.shortTermMemories.delete(conversationId);
   }
 
-  async getLongTermMemory(userId: number, limit: number = 10): Promise<Memory[]> {
+  // ── Conversation Summaries ───────────────────────────────────────────────────
+
+  async getConversationSummaries(conversationId: number): Promise<Memory[]> {
     return this.memoryRepository.find({
-      where: { user: { id: userId }, isBackground: false },
+      where: { conversationId, type: MemoryType.CONVERSATION_SUMMARY },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  // ── Compression ─────────────────────────────────────────────────────────────
+
+  checkAndCompressAsync(conversationId: number, userId: number): void {
+    this.runCompression(conversationId, userId).catch((err) =>
+      console.error(`[MemoryService] compression error for conversation ${conversationId}:`, err),
+    );
+  }
+
+  private async runCompression(conversationId: number, userId: number): Promise<void> {
+    const lastSummary = await this.memoryRepository.findOne({
+      where: { conversationId, type: MemoryType.CONVERSATION_SUMMARY },
       order: { createdAt: 'DESC' },
-      take: limit,
     });
+    const lastCompressedId = lastSummary?.compressedUpToMessageId ?? 0;
+
+    const all = await this.messageRepository.find({
+      where: { conversationId },
+      order: { createdAt: 'ASC' },
+    });
+    const pending = all.filter((m) => m.id > lastCompressedId);
+
+    if (pending.length <= COMPRESSION_WINDOW) {
+      return;
+    }
+
+    const batch = pending.slice(0, COMPRESSION_WINDOW);
+    await this.compressWindow(conversationId, userId, batch, batch[batch.length - 1].id);
+    await this.rebuildShortTermMemory(conversationId);
   }
 
-  async addLongTermMemory(userId: number, content: string): Promise<Memory> {
-    const memory = this.memoryRepository.create({
+  private async compressWindow(
+    conversationId: number,
+    userId: number,
+    messages: Message[],
+    upToId: number,
+  ): Promise<Memory> {
+    // Placeholder: format messages as text. Replace with LLM call when ready.
+    const summaryLines = messages.map((m) => `[${m.role}] ${m.content}`);
+    const content = `[Compressed summary — messages up to id ${upToId}]\n${summaryLines.join('\n')}`;
+
+    const summary = this.memoryRepository.create({
+      type: MemoryType.CONVERSATION_SUMMARY,
       content,
-      isBackground: false,
       user: { id: userId },
+      conversationId,
+      compressedUpToMessageId: upToId,
     });
-    return this.memoryRepository.save(memory);
+    return this.memoryRepository.save(summary);
   }
 
-  async getCombinedMemory(userId: number, conversationId: number): Promise<{
-    background: Memory[];
+  private async rebuildShortTermMemory(conversationId: number): Promise<void> {
+    const summaries = await this.getConversationSummaries(conversationId);
+    const lastCompressedId =
+      summaries.length > 0 ? (summaries[summaries.length - 1].compressedUpToMessageId ?? 0) : 0;
+
+    const recent = await this.messageRepository.find({
+      where: { conversationId },
+      order: { createdAt: 'ASC' },
+    });
+    const uncompressed = recent.filter((m) => m.id > lastCompressedId);
+
+    const history = new InMemoryChatMessageHistory();
+
+    for (const s of summaries) {
+      await history.addMessage(new SystemMessage(s.content));
+    }
+    for (const m of uncompressed) {
+      const msg = m.role === 'user' ? new HumanMessage(m.content) : new AIMessage(m.content);
+      await history.addMessage(msg);
+    }
+
+    this.shortTermMemories.set(conversationId, history);
+  }
+
+  // ── Combined Context ─────────────────────────────────────────────────────────
+
+  async getCombinedMemory(
+    userId: number,
+    conversationId: number,
+  ): Promise<{
+    preferences: Memory[];
     longTerm: Memory[];
+    conversationSummaries: Memory[];
     shortTerm: { role: string; content: string }[];
   }> {
-    const [background, longTerm, shortTerm] = await Promise.all([
-      this.getBackgroundMemories(userId),
+    const [preferences, longTerm, conversationSummaries, shortTerm] = await Promise.all([
+      this.getPreferences(userId),
       this.getLongTermMemory(userId),
+      this.getConversationSummaries(conversationId),
       this.getShortTermMemory(conversationId),
     ]);
 
-    return {
-      background,
-      longTerm,
-      shortTerm,
-    };
+    return { preferences, longTerm, conversationSummaries, shortTerm };
   }
 }

@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Message, MessageRole } from '../entities/message.entity';
 import { MemoryService } from './memory.service';
+import { CreateMessageDto } from '../dto/create-message.dto';
 
 @Injectable()
 export class MessageService {
@@ -12,34 +13,33 @@ export class MessageService {
     private memoryService: MemoryService,
   ) {}
 
-  async create(
-    conversationId: number,
-    content: string,
-    role: MessageRole,
-    segmentIndex?: number,
-  ): Promise<Message> {
+  async create(dto: CreateMessageDto, userId: number): Promise<Message> {
     const message = this.messagesRepository.create({
-      content,
-      role,
-      segmentIndex,
-      conversation: { id: conversationId },
+      content: dto.content,
+      role: dto.role,
+      conversationId: dto.conversationId,
+      conversation: { id: dto.conversationId },
+      segmentId: dto.segmentId,
+      segment: { id: dto.segmentId },
+      contextUsed: dto.contextUsed ?? null,
     });
     const savedMessage = await this.messagesRepository.save(message);
-    
-    // 添加到短期记忆
+
     await this.memoryService.addShortTermMemory(
-      conversationId,
-      role === MessageRole.USER ? 'human' : 'ai',
-      content,
+      dto.conversationId,
+      dto.role === MessageRole.USER ? 'human' : 'ai',
+      dto.content,
     );
-    
+
+    this.memoryService.checkAndCompressAsync(dto.conversationId, userId);
+
     return savedMessage;
   }
 
   async findByConversation(conversationId: number): Promise<Message[]> {
     return this.messagesRepository.find({
-      where: { conversation: { id: conversationId } },
-      order: { id: 'ASC' },
+      where: { conversationId },
+      order: { createdAt: 'ASC' },
     });
   }
 
